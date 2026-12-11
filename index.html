@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prompt2Game AI</title>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141c30;--line:#283550;--muted:#aab6ce;--accent:#7c9cff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f7ff;font:15px system-ui,Arial}
+header{padding:18px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;align-items:center}
+h1{font-size:21px;margin:0}small,.muted{color:var(--muted)}main{max-width:1100px;margin:auto;padding:16px;display:grid;grid-template-columns: minmax(0,1.6fr) minmax(260px,.8fr);gap:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:14px;min-width:0}
+input,textarea,button{font:inherit}input,textarea{width:100%;background:#0d1528;color:white;border:1px solid var(--line);border-radius:10px;padding:12px}
+textarea{min-height:100px;resize:vertical}button{border:0;border-radius:10px;padding:11px 14px;background:var(--accent);color:#081126;font-weight:700;cursor:pointer}
+button.secondary{background:#26334e;color:white}button:disabled{opacity:.5;cursor:wait}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.status{font-size:12px;padding:6px 9px;border-radius:20px;background:#27334b;color:#dce5ff}
+#preview{height:360px;background:#111a2c;border-radius:12px;overflow:hidden;margin-top:10px}
+#preview canvas{display:block;width:100%;height:100%}
+.historyItem{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}.historyItem b{color:#b8caff}
+ul{padding-left:20px;color:#d4def1}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#c8d5f0}
+@media(max-width:760px){main{grid-template-columns:1fr}#preview{height:300px}header{align-items:flex-start;flex-direction:column}}
+</style></head>
+<body>
+<header><div><h1>🎮 Prompt2Game AI</h1><small>Multi-prompt game creator · MVP</small></div><span id="aiStatus" class="status">AI status जाँच रहे हैं…</span></header>
+<main>
+<section class="panel">
+  <h2 style="margin-top:0">आपका Game Project</h2>
+  <div class="row"><input id="projectName" value="My First 3D Game" aria-label="Project name"><button id="newProject">New Project</button></div>
+  <p class="muted" id="projectInfo">पहले नया प्रोजेक्ट बनाएं।</p>
+  <h3>अपना अगला Prompt लिखें</h3>
+  <textarea id="prompt" placeholder="उदाहरण: एक छोटा 3D शहर बनाओ जिसमें सड़क, घर और पेड़ हों। फिर अगले prompt में कार जोड़ सकते हैं।"></textarea>
+  <div class="row" style="margin-top:9px"><button id="send">Generate / Update Game</button><button class="secondary" id="export">Export Scene JSON</button></div>
+  <p class="muted" id="message">हर prompt के बाद project state अपडेट होगी और prompt history सेव होगी।</p>
+  <h3>3D Preview</h3><div id="preview"></div>
+  <h3>AI का परिणाम</h3><div id="summary" class="muted">अभी कोई scene नहीं बना है।</div>
+  <h3>Gameplay Ideas</h3><ul id="gameplay"></ul>
+</section>
+<aside class="panel">
+  <h2 style="margin-top:0">Prompt History</h2>
+  <p class="muted">इस प्रोजेक्ट के सभी पुराने prompts यहाँ दिखेंगे।</p>
+  <div id="history"><span class="muted">कोई prompt नहीं।</span></div>
+  <h3>Tests</h3><div id="tests" class="muted">अभी test नहीं हुआ।</div>
+  <h3>यह MVP क्या करता है?</h3>
+  <ul><li>AI से scene plan बनवाता है</li><li>पुराने scene पर नए prompts लागू करता है</li><li>3D primitive preview दिखाता है</li><li>Prompt history सेव करता है</li></ul>
+  <p class="muted">सीमा: अभी यह पूरा commercial game या APK generator नहीं है।</p>
+</aside>
+</main>
+<script>
+let projectId=null, currentState=null, renderer,scene,camera;
+const $=id=>document.getElementById(id);
+async function api(url,opts={}){let r=await fetch(url,{headers:{'Content-Type':'application/json'},...opts});let d=await r.json();if(!r.ok)throw Error(d.detail||'Request failed');return d}
+function init3D(){
+ const host=$('preview'); scene=new THREE.Scene();scene.background=new THREE.Color('#182235');
+ camera=new THREE.PerspectiveCamera(55,1,.1,1000);camera.position.set(10,9,13);camera.lookAt(0,0,0);
+ renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));host.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xffffff,0x334455,2));let light=new THREE.DirectionalLight(0xffffff,2);light.position.set(8,15,10);scene.add(light);
+ function resize(){let w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+ new ResizeObserver(resize).observe(host);resize();
+ let grid=new THREE.GridHelper(40,40,0x52627d,0x293750);scene.add(grid);
+ function animate(){requestAnimationFrame(animate);renderer.render(scene,camera)}animate();
+}
+function renderState(s){
+ currentState=s;scene.background=new THREE.Color(s.scene?.background||'#182235');
+ // remove generated objects but retain lights/grid
+ [...scene.children].filter(o=>o.userData.generated).forEach(o=>scene.remove(o));
+ for(const o of (s.scene?.objects||[])){
+  let geo=o.type==='sphere'?new THREE.SphereGeometry(.65,24,16):o.type==='cylinder'?new THREE.CylinderGeometry(.5,.5,1,20):new THREE.BoxGeometry(1,1,1);
+  let mat=new THREE.MeshStandardMaterial({color:o.color||'#888888',roughness:.8});
+  let mesh=new THREE.Mesh(geo,mat);mesh.position.set(o.x||0,o.y||0,o.z||0);let sc=o.scale||1;mesh.scale.set(sc,sc,sc);mesh.userData.generated=true;scene.add(mesh);
+ }
+ $('summary').textContent=s.summary||'Scene updated.';
+ $('gameplay').innerHTML='';(s.gameplay||[]).forEach(x=>{let li=document.createElement('li');li.textContent=x;$('gameplay').appendChild(li)});
+ $('tests').innerHTML='';(s.tests||[]).forEach(t=>{let p=document.createElement('p');p.textContent=(t.status==='passed'?'✓ ':'• ')+t.name+': '+t.details;$('tests').appendChild(p)});
+}
+async function loadHistory(){
+ if(!projectId)return;let h=await api('/api/projects/'+projectId+'/history');$('history').innerHTML='';
+ if(!h.length){$('history').textContent='कोई prompt नहीं।';return}
+ h.forEach((x,i)=>{let d=document.createElement('div');d.className='historyItem';let b=document.createElement('b');b.textContent='Prompt '+(i+1);let p=document.createElement('div');p.textContent=x.prompt;d.append(b,p);$('history').appendChild(d)});
+}
+$('newProject').onclick=async()=>{try{let p=await api('/api/projects',{method:'POST',body:JSON.stringify({name:$('projectName').value||'My Game'})});projectId=p.project_id;renderState(p.state);$('projectInfo').textContent='Project #'+projectId+' · '+$('projectName').value;await loadHistory();$('message').textContent='नया प्रोजेक्ट तैयार है। अब अपना पहला prompt लिखें।'}catch(e){$('message').textContent=e.message}};
+$('send').onclick=async()=>{if(!projectId){$('message').textContent='पहले New Project दबाएँ।';return}let prompt=$('prompt').value.trim();if(!prompt)return;$('send').disabled=true;$('message').textContent='AI आपके prompt पर काम कर रहा है…';try{let r=await api('/api/prompt',{method:'POST',body:JSON.stringify({project_id:projectId,prompt})});renderState(r.state);await loadHistory();$('prompt').value='';$('message').textContent='Update पूरा हुआ और prompt history सेव हो गई।'}catch(e){$('message').textContent=e.message}finally{$('send').disabled=false}};
+$('export').onclick=()=>{if(!currentState){$('message').textContent='पहले गेम बनाएं।';return}let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(currentState,null,2)],{type:'application/json'}));a.download='prompt2game-scene.json';a.click();URL.revokeObjectURL(a.href)};
+(async()=>{init3D();try{let s=await api('/api/status');$('aiStatus').textContent=s.ai_connected?'AI connected · '+s.model:'AI not connected · API key needed';$('aiStatus').style.background=s.ai_connected?'#164b38':'#513b24'}catch(e){$('aiStatus').textContent='Server status unavailable'}})();
+</script></body></html>
